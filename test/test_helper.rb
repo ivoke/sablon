@@ -10,7 +10,7 @@ $: << File.expand_path('../../lib', __FILE__)
 require "sablon"
 require "sablon/test"
 
-class Sablon::TestCase < MiniTest::Test
+class Sablon::TestCase < Minitest::Test
   def teardown
     super
     Sablon::Numbering.instance.reset!
