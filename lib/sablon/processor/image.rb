@@ -8,13 +8,31 @@ module Sablon
       RELATIONSHIPS_NS_URI = 'http://schemas.openxmlformats.org/package/2006/relationships'
       IMAGE_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'
 
+      RENDER_KEY = :sablon_image_state
+      RenderState = Struct.new(:images, :ids)
+      private_constant :RENDER_KEY, :RenderState
+
+      # ImageBlock and application extensions look up IDs through Image.list_ids.
+      # Thread#[] is fiber-local. Restore the outer render even if an inner one fails.
+      def self.with_render
+        previous = Thread.current[RENDER_KEY]
+        Thread.current[RENDER_KEY] = RenderState.new([], {})
+        yield
+      ensure
+        Thread.current[RENDER_KEY] = previous
+      end
+
+      def self.render_state
+        Thread.current[RENDER_KEY] ||= RenderState.new([], {})
+      end
+
       def self.process(doc, properties, out)
         processor = new(doc, properties, out)
         processor.manipulate
       end
 
       def self.init
-        @@images_rids = {}
+        render_state.ids = {}
       end
 
       def initialize(doc, properties, out)
@@ -27,10 +45,11 @@ module Sablon
         next_id = next_rel_id
         relationships = @doc.at_xpath('r:Relationships', r: RELATIONSHIPS_NS_URI)
 
-        @@images.to_a.each do |image|
+        render = self.class.render_state
+        render.images.each do |image|
           next_id = image.rid ||= next_id
           relationships.add_child("<Relationship Id='rId#{next_id}' Type='#{IMAGE_TYPE}' Target='media/#{image.name}'/>")
-          @@images_rids[image.name.match(/(.*)\.[^.]+$/)[1]] = next_id
+          render.ids[image.name.match(/(.*)\.[^.]+$/)[1]] = next_id
           next_id += 1
         end
 
@@ -38,14 +57,18 @@ module Sablon
       end
 
       def self.add_images_to_zip!(context, zip_out)
-        (@@images = Sablon::Context.values_of(context, Sablon::Image::Definition)).each do |image|
+        # Reuse the image bytes, but keep generated relationship IDs off caller objects.
+        images = Sablon::Context.values_of(context, Sablon::Image::Definition).map(&:dup)
+        render_state.images = images
+        images.each do |image|
           zip_out.put_next_entry(File.join('word', 'media', image.name))
           zip_out.write(image.data)
         end
       end
 
       def self.list_ids
-        @@images_rids
+        current = Thread.current[RENDER_KEY]
+        current ? current.ids : {}
       end
 
       private

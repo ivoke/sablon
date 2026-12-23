@@ -13,7 +13,7 @@ module Sablon
 
     # Process the template. The +context+ hash will be available in the template.
     def render_to_string(context, properties = {})
-      render(context, properties).string
+      Processor::Image.with_render { render(context, properties).string }
     end
 
     private
