@@ -21,14 +21,15 @@ module Sablon
         end
 
         def get_display_node(node)
-          node.search(".//w:t").first
+          node.at_xpath(".//w:t", @namespaces)
         end
       end
 
       class ComplexField < MergeField
-        def initialize(nodes)
+        def initialize(nodes, namespaces = nil)
           @nodes = nodes
-          @raw_expression = @nodes.flat_map {|n| n.search(".//w:instrText").map(&:content) }.join
+          @namespaces = namespaces
+          @raw_expression = @nodes.flat_map {|n| n.xpath(".//w:instrText", @namespaces).map(&:content) }.join
         end
 
         def valid?
@@ -62,7 +63,7 @@ module Sablon
         end
 
         def separate_node
-          @nodes.detect {|n| !n.search(".//w:fldChar[@w:fldCharType='separate']").empty? }
+          @nodes.detect {|n| n.at_xpath(".//w:fldChar[@w:fldCharType='separate']", @namespaces) }
         end
       end
 
@@ -112,13 +113,19 @@ module Sablon
 
       private
       def build_complex_field(node)
+        # These queries only use w. Avoid registering every namespace on every
+        # run, and let Nokogiri resolve the bindings for other root prefixes.
+        root = node.document.root
+        word = root && root.namespace
+        namespaces = { "w" => word.href } if word && word.prefix == "w"
+
         possible_field_node = node.parent
         field_nodes = [possible_field_node]
-        while possible_field_node && possible_field_node.search(".//w:fldChar[@w:fldCharType='end']").empty?
+        while possible_field_node && !possible_field_node.at_xpath(".//w:fldChar[@w:fldCharType='end']", namespaces)
           possible_field_node = possible_field_node.next_element
           field_nodes << possible_field_node
         end
-        ComplexField.new(field_nodes)
+        ComplexField.new(field_nodes, namespaces)
       end
     end
   end
